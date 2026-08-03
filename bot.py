@@ -10,12 +10,15 @@ import time
 import json
 from datetime import datetime
 import base64
+from collections import defaultdict
+import threading
 
-# ====================== EASY iPHONE VARIABLES (MAX 4) ======================
+# ====================== EASY iPHONE VARIABLES (MAX 5) ======================
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-SCAN_TIMEOUT = int(os.getenv("SCAN_TIMEOUT", "28"))
+SCAN_TIMEOUT = int(os.getenv("SCAN_TIMEOUT", "30"))
 USER_AGENT = os.getenv("USER_AGENT", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15")
 DEEP_MODE = os.getenv("DEEP_MODE", "true").lower() == "true"
+ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 
 if not BOT_TOKEN:
     print("Error: TELEGRAM_BOT_TOKEN not set")
@@ -23,9 +26,13 @@ if not BOT_TOKEN:
 
 bot = telebot.TeleBot(BOT_TOKEN)
 
-# ====================== ULTRA POWERFUL VULNERABILITY DATABASE (30+) ======================
+# ====================== IN-MEMORY STORAGE ======================
+scan_history = defaultdict(list)      # user_id -> list of scans
+user_stats = defaultdict(lambda: {"scans": 0, "critical": 0, "high": 0})
+
+# ====================== ULTRA POWERFUL VULNERABILITY DATABASE (35+) ======================
 VULNS = {
-    # Telegram (10)
+    # Telegram (11)
     "TG001": {"name": "عدم التحقق من توقيع initData", "category": "Telegram", "severity": "CRITICAL",
               "impact": "تزوير هوية أي مستخدم", "if_not_fixed": "يمكن إنشاء initData مزيف وسرقة الأرصدة",
               "fix": "تحقق التوقيع بـ HMAC-SHA256 + Bot Token", "code": "hmac.new(token.encode(), data.encode(), hashlib.sha256).hexdigest()"},
@@ -66,7 +73,11 @@ VULNS = {
               "impact": "تزوير user_id", "if_not_fixed": "يمكن التلاعب بـ user_id",
               "fix": "تحقق user_id من التوقيع", "code": "validate_user_id(initData)"},
     
-    # Business Logic (8)
+    "TG011": {"name": "عدم التحقق من auth_date في initData", "category": "Telegram", "severity": "HIGH",
+              "impact": "هجمات الإعادة", "if_not_fixed": "يمكن استخدام بيانات قديمة",
+              "fix": "تحقق من auth_date", "code": "check_auth_date(initData)"},
+    
+    # Business Logic (9)
     "BL001": {"name": "IDOR", "category": "Business Logic", "severity": "CRITICAL",
               "impact": "الوصول لبيانات الآخرين", "if_not_fixed": "سرقة أرصدة ومعلومات",
               "fix": "تحقق ownership دائماً", "code": "if request.user.id != int(user_id): return 403"},
@@ -99,7 +110,11 @@ VULNS = {
               "impact": "تنفيذ عمليات مزدوجة", "if_not_fixed": "سحب رصيد مزدوج",
               "fix": "استخدم SELECT FOR UPDATE", "code": "select_for_update()"},
     
-    # Web Security (20+)
+    "BL009": {"name": "عدم وجود Session Validation", "category": "Business Logic", "severity": "HIGH",
+              "impact": "تزوير الجلسات", "if_not_fixed": "يمكن استخدام جلسات الآخرين",
+              "fix": "تحقق من الجلسة على الخادم", "code": "validate_session(token)"},
+    
+    # Web Security (25+)
     "WS001": {"name": "حقن SQL/NoSQL", "category": "Web Security", "severity": "CRITICAL",
               "impact": "سيطرة كاملة على DB", "if_not_fixed": "حذف كل البيانات",
               "fix": "استخدم ORM + Prepared Statements", "code": "User.objects.filter(id=uid)"},
@@ -203,8 +218,54 @@ VULNS = {
     "WS026": {"name": "Leaderboard API مكشوف", "category": "Web Security", "severity": "HIGH",
               "impact": "تلاعب بالترتيب", "if_not_fixed": "تزوير النتائج",
               "fix": "تحقق من النتائج على الخادم", "code": "validate_leaderboard()"},
+    
+    "WS027": {"name": "JWT Token ضعيف", "category": "Web Security", "severity": "CRITICAL",
+              "impact": "تزوير التوكن", "if_not_fixed": "يمكن التلاعب بالجلسات",
+              "fix": "استخدم JWT قوي + تحقق", "code": "jwt.decode(token, SECRET, algorithms=['HS256'])"},
+    
+    "WS028": {"name": "Session Fixation", "category": "Web Security", "severity": "HIGH",
+              "impact": "السيطرة على جلسات المستخدمين", "if_not_fixed": "يمكن سرقة الجلسات",
+              "fix": "أعد توليد الجلسة بعد تسجيل الدخول", "code": "session.regenerate()"},
+    
+    "WS029": {"name": "Auth Bypass محتمل", "category": "Web Security", "severity": "CRITICAL",
+              "impact": "تجاوز المصادقة", "if_not_fixed": "الوصول بدون تسجيل دخول",
+              "fix": "تحقق من المصادقة في كل endpoint", "code": "require_auth()"},
+    
+    "WS030": {"name": "Weak Password Policy", "category": "Web Security", "severity": "MEDIUM",
+              "impact": "كلمات مرور ضعيفة", "if_not_fixed": "سهولة اختراق الحسابات",
+              "fix": "فرض كلمات مرور قوية", "code": "validate_password_strength()"},
 }
 
+# ====================== REAL INITDATA VERIFICATION ======================
+def verify_initdata_signature(initdata: str, bot_token: str) -> bool:
+    """Real Telegram initData signature verification"""
+    try:
+        parsed = parse_qs(initdata)
+        if "hash" not in parsed:
+            return False
+        
+        received_hash = parsed["hash"][0]
+        data_check_string = "\n".join(
+            f"{k}={v[0]}" for k, v in sorted(parsed.items()) if k != "hash"
+        )
+        
+        secret_key = hmac.new(
+            b"WebAppData", 
+            bot_token.encode(), 
+            hashlib.sha256
+        ).digest()
+        
+        calculated_hash = hmac.new(
+            secret_key, 
+            data_check_string.encode(), 
+            hashlib.sha256
+        ).hexdigest()
+        
+        return calculated_hash == received_hash
+    except:
+        return False
+
+# ====================== ADVANCED FUNCTIONS ======================
 def parse_initdata(initdata_str):
     try:
         params = parse_qs(initdata_str)
@@ -238,10 +299,9 @@ def find_hidden_endpoints(content, base_url):
                 match = match[0] if match[0] else match[1]
             if match.startswith("/"):
                 endpoints.add(urljoin(base_url, match))
-    return list(endpoints)[:25]
+    return list(endpoints)[:30]
 
 def try_sensitive_files(base_url, headers):
-    """Try to access common sensitive files"""
     sensitive_paths = [
         "/.env", "/.env.local", "/.env.production",
         "/package.json", "/package-lock.json",
@@ -251,7 +311,8 @@ def try_sensitive_files(base_url, headers):
         "/.well-known/security.txt",
         "/admin", "/debug", "/dev", "/test",
         "/api/admin", "/api/debug", "/graphql",
-        "/ws", "/websocket", "/socket.io"
+        "/ws", "/websocket", "/socket.io",
+        "/.DS_Store", "/config.yml", "/docker-compose.yml"
     ]
     
     found = []
@@ -259,22 +320,49 @@ def try_sensitive_files(base_url, headers):
         try:
             url = urljoin(base_url, path)
             r = requests.get(url, headers=headers, timeout=6, allow_redirects=False)
-            if r.status_code == 200 and len(r.text) > 10:
+            if r.status_code == 200 and len(r.text) > 15:
                 found.append(path)
         except:
             pass
     return found
 
-def deep_ultra_scan(url_or_initdata):
+def detect_base64_secrets(text):
+    """Detect base64 encoded secrets"""
+    try:
+        b64_pattern = r'[A-Za-z0-9+/]{40,}={0,2}'
+        matches = re.findall(b64_pattern, text)
+        for match in matches:
+            try:
+                decoded = base64.b64decode(match).decode('utf-8', errors='ignore')
+                if any(x in decoded.lower() for x in ["token", "key", "secret", "password"]):
+                    return True
+            except:
+                continue
+    except:
+        pass
+    return False
+
+# ====================== ULTRA DEEP SCAN ======================
+def deep_ultra_scan(url_or_initdata, user_id=None, quick_mode=False):
     findings = []
     text = url_or_initdata.strip()
     lower = text.lower()
     
-    # ==================== TELEGRAM INITDATA ====================
+    # TELEGRAM INITDATA
     if "initdata=" in lower or "hash=" in lower:
         parsed = parse_initdata(text)
         
-        findings.append({**VULNS["TG001"], "check": "❌", "evidence": "initData بدون تحقق توقيع"})
+        # Real signature verification
+        if verify_initdata_signature(text, BOT_TOKEN):
+            findings.append({
+                "check": "✅", "id": "TG001", "name": "توقيع initData صحيح",
+                "category": "Telegram", "severity": "INFO",
+                "impact": "التوقيع سليم", "if_not_fixed": "لا يوجد خطر",
+                "fix": "ممتاز!", "evidence": "تم التحقق من التوقيع بنجاح"
+            })
+        else:
+            findings.append({**VULNS["TG001"], "check": "❌", "evidence": "initData بدون تحقق توقيع"})
+        
         findings.append({**VULNS["TG002"], "check": "❌", "evidence": "auth_date غير مفحوص"})
         
         if "hash" in parsed:
@@ -290,7 +378,7 @@ def deep_ultra_scan(url_or_initdata):
         if "user" in parsed:
             findings.append({**VULNS["TG010"], "check": "❌", "evidence": "user_id غير متحقق"})
 
-    # ==================== DEEP URL SCANNING ====================
+    # DEEP URL SCAN
     if text.startswith("http"):
         try:
             parsed_url = urlparse(text)
@@ -307,7 +395,7 @@ def deep_ultra_scan(url_or_initdata):
             html = resp.text.lower()
             page_text = soup.get_text().lower()
             
-            # ==================== DEEP JS + ENDPOINTS ====================
+            # DEEP JS ANALYSIS
             scripts = soup.find_all("script")
             js_content = ""
             for script in scripts:
@@ -317,15 +405,15 @@ def deep_ultra_scan(url_or_initdata):
                     try:
                         js_url = urljoin(base_url, script["src"])
                         js_resp = requests.get(js_url, headers=headers, timeout=8)
-                        js_content += js_resp.text[:25000] + "\n"
+                        js_content += js_resp.text[:30000] + "\n"
                     except:
                         pass
             
             hidden_endpoints = find_hidden_endpoints(js_content + html, base_url)
-            if len(hidden_endpoints) > 5:
+            if len(hidden_endpoints) > 6:
                 findings.append({**VULNS["WS008"], "check": "❌", "evidence": f"تم اكتشاف {len(hidden_endpoints)} endpoint"})
             
-            # SECRETS IN JS (Advanced)
+            # ADVANCED SECRETS
             secret_patterns = [
                 r"bot_token|telegram_token", r"api_key|secret_key", r"mongodb://|postgres://",
                 r"sk_live_|pk_live_", r"Bearer\s+[A-Za-z0-9\-_\.]{20,}", r"jwt|access_token",
@@ -337,13 +425,22 @@ def deep_ultra_scan(url_or_initdata):
                     findings.append({**VULNS["WS002"], "check": "❌", "evidence": f"تم العثور على: {pattern} في JS"})
                     break
             
+            # Base64 secrets
+            if detect_base64_secrets(js_content):
+                findings.append({
+                    "check": "❌", "id": "WS031", "name": "أسرار مشفرة بـ Base64",
+                    "category": "Web Security", "severity": "CRITICAL",
+                    "impact": "كشف أسرار مشفرة", "if_not_fixed": "يمكن استخراج المفاتيح",
+                    "fix": "لا تضع أسرار مشفرة في JS", "evidence": "تم اكتشاف Base64 secrets"
+                })
+            
             # DANGEROUS JS
             dangerous_js = ["eval(", "Function(", "setTimeout(", "new Function", "document.write", "innerHTML"]
             if any(d in js_content for d in dangerous_js):
                 findings.append({**VULNS["WS016"], "check": "❌", "evidence": "تم العثور على دوال خطرة"})
             
-            # ==================== SENSITIVE FILES SCAN ====================
-            if DEEP_MODE:
+            # SENSITIVE FILES
+            if DEEP_MODE and not quick_mode:
                 sensitive_files = try_sensitive_files(base_url, headers)
                 for path in sensitive_files:
                     if ".env" in path:
@@ -357,7 +454,7 @@ def deep_ultra_scan(url_or_initdata):
                     elif path in ["/ws", "/websocket", "/socket.io"]:
                         findings.append({**VULNS["WS024"], "check": "❌", "evidence": "WebSocket Endpoint مكشوف"})
             
-            # ==================== PAYMENT & TELEGRAM ====================
+            # PAYMENT & TELEGRAM
             payment_keywords = ["stars", "payment", "invoice", "pre_checkout", "checkout", "telegram.stars", "pay"]
             if any(kw in html for kw in payment_keywords):
                 findings.append({**VULNS["TG003"], "check": "❌", "evidence": "تدفق دفع مكشوف"})
@@ -366,7 +463,7 @@ def deep_ultra_scan(url_or_initdata):
             if any(x in html for x in ["webhook", "setwebhook", "/webhook"]):
                 findings.append({**VULNS["TG004"], "check": "❌", "evidence": "Webhook مكشوف"})
             
-            # ==================== BUSINESS LOGIC ====================
+            # BUSINESS LOGIC
             critical_values = ["score", "result", "amount", "reward", "price", "balance", "points", 
                               "gems", "coins", "level", "xp", "win", "lose", "multiplier"]
             if any(v in page_text for v in critical_values):
@@ -385,7 +482,7 @@ def deep_ultra_scan(url_or_initdata):
             if "rate" not in html and "limit" not in html and len(soup.find_all("form")) > 0:
                 findings.append({**VULNS["BL005"], "check": "❌", "evidence": "لا يوجد Rate Limiting"})
             
-            # ==================== SECURITY HEADERS ====================
+            # SECURITY HEADERS
             cors = resp.headers.get("access-control-allow-origin", "")
             if cors in ["*", "null", ""] or "*" in cors:
                 findings.append({**VULNS["WS005"], "check": "❌", "evidence": f"CORS: {cors}"})
@@ -396,7 +493,7 @@ def deep_ultra_scan(url_or_initdata):
             if missing:
                 findings.append({**VULNS["WS006"], "check": "❌", "evidence": f"Missing: {', '.join(missing)}"})
             
-            # ==================== XSS & INJECTION ====================
+            # XSS & INJECTION
             xss_patterns = ["<script>", "innerhtml", "document.write", "eval(", "dangerouslysetinnerhtml", 
                            "onclick=", "onerror=", "onload="]
             if any(p in html for p in xss_patterns):
@@ -414,7 +511,7 @@ def deep_ultra_scan(url_or_initdata):
             if any(x in html for x in ["debug", "console.log", "error", "stack trace", "development"]):
                 findings.append({**VULNS["WS009"], "check": "❌", "evidence": "Debug mode مفعل"})
             
-            # ==================== FORMS & CSRF ====================
+            # FORMS & CSRF
             forms = soup.find_all("form")
             inputs = soup.find_all("input")
             if forms or inputs:
@@ -428,28 +525,28 @@ def deep_ultra_scan(url_or_initdata):
                 if not csrf_found and forms:
                     findings.append({**VULNS["WS014"], "check": "❌", "evidence": "لا يوجد CSRF Token"})
             
-            # ==================== META & CSP ====================
+            # META & CSP
             csp_meta = soup.find("meta", {"http-equiv": "Content-Security-Policy"})
             if not csp_meta:
                 findings.append({**VULNS["WS011"], "check": "⚠️", "evidence": "لا يوجد CSP Meta Tag"})
             
-            # ==================== ADMIN & SENSITIVE ====================
+            # ADMIN & SENSITIVE
             if any(p in lower for p in ["/admin", "/debug", "/dev", "/test", "/api/admin", "/dashboard"]):
                 findings.append({**VULNS["WS012"], "check": "❌", "evidence": "مسارات إدارية مكشوفة"})
             
             if any(x in html for x in ["password", "token", "secret", "key=", "auth="]):
                 findings.append({**VULNS["WS013"], "check": "❌", "evidence": "بيانات حساسة في HTML"})
             
-            # ==================== TELEGRAM WEBAPP ====================
+            # TELEGRAM WEBAPP
             if "telegram.webapp" in html or "window.Telegram" in html:
                 if "initData" in html and "unsafe" in html:
                     findings.append({**VULNS["TG009"], "check": "❌", "evidence": "Telegram WebApp غير آمن"})
             
-            # ==================== DB ERRORS ====================
+            # DB ERRORS
             if any(err in html for err in ["sql", "syntax error", "mysql", "postgres", "mongodb error"]):
                 findings.append({**VULNS["WS017"], "check": "❌", "evidence": "رسائل خطأ DB ظاهرة"})
             
-            # ==================== COOKIES ====================
+            # COOKIES
             cookies = resp.cookies
             if cookies:
                 for cookie in cookies:
@@ -458,20 +555,32 @@ def deep_ultra_scan(url_or_initdata):
                         findings.append({**VULNS["WS018"], "check": "⚠️", "evidence": "Cookies غير آمنة"})
                         break
             
-            # ==================== HSTS & REFERRER ====================
+            # HSTS & REFERRER
             if "strict-transport-security" not in [k.lower() for k in resp.headers.keys()]:
                 findings.append({**VULNS["WS019"], "check": "⚠️", "evidence": "لا يوجد HSTS"})
             
             if "referrer-policy" not in [k.lower() for k in resp.headers.keys()]:
                 findings.append({**VULNS["WS020"], "check": "⚠️", "evidence": "لا يوجد Referrer-Policy"})
             
-            # ==================== FILE UPLOAD ====================
+            # FILE UPLOAD
             if any(x in html for x in ["upload", "file", "image", "avatar"]):
                 findings.append({**VULNS["WS025"], "check": "❌", "evidence": "File Upload محتمل"})
             
-            # ==================== LEADERBOARD ====================
+            # LEADERBOARD
             if any(x in page_text for x in ["leaderboard", "top", "rank", "score"]):
                 findings.append({**VULNS["WS026"], "check": "❌", "evidence": "Leaderboard API مكشوف"})
+            
+            # JWT DETECTION
+            if re.search(r'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}', js_content + html):
+                findings.append({**VULNS["WS027"], "check": "❌", "evidence": "JWT Token مكشوف"})
+            
+            # SESSION FIXATION
+            if any(x in html for x in ["session", "sid", "token="]) and "regenerate" not in html:
+                findings.append({**VULNS["WS028"], "check": "❌", "evidence": "Session Fixation محتمل"})
+            
+            # AUTH BYPASS
+            if any(x in html for x in ["bypass", "skip_auth", "no_auth", "public"]):
+                findings.append({**VULNS["WS029"], "check": "❌", "evidence": "Auth Bypass محتمل"})
             
         except Exception as e:
             findings.append({
@@ -481,23 +590,33 @@ def deep_ultra_scan(url_or_initdata):
                 "fix": "تأكد من أن الرابط يعمل", "evidence": "تعذر الوصول"
             })
     
-    # ==================== DEFAULTS ====================
+    # DEFAULTS
     if not any(f.get("id", "").startswith("TG") for f in findings):
         findings.append({**VULNS["TG001"], "check": "❌", "evidence": "لم يتم التحقق من التوقيع"})
     
     if not any(f.get("id") == "BL001" for f in findings):
         findings.append({**VULNS["BL001"], "check": "❌", "evidence": "شائع جداً في Mini Apps"})
     
+    # Update user stats
+    if user_id:
+        user_stats[user_id]["scans"] += 1
+        for f in findings:
+            if f.get("severity") == "CRITICAL":
+                user_stats[user_id]["critical"] += 1
+            elif f.get("severity") == "HIGH":
+                user_stats[user_id]["high"] += 1
+    
     return findings
 
+# ====================== HELPER FUNCTIONS ======================
 def calculate_risk(findings):
     score = 0
     for f in findings:
         sev = f.get("severity", "MEDIUM")
-        if sev == "CRITICAL": score += 17
-        elif sev == "HIGH": score += 11
+        if sev == "CRITICAL": score += 16
+        elif sev == "HIGH": score += 10
         elif sev == "MEDIUM": score += 5
-        else: score += 2
+        else: score += 1
     return min(score, 100)
 
 def get_risk_label(score):
@@ -516,7 +635,7 @@ def get_fix_guide(vuln_id):
             f"**✅ الحل:**\n{v['fix']}\n\n"
             f"**مثال كود:**\n```\n{v['code']}\n```")
 
-def generate_ultra_report(findings, url):
+def generate_ultra_report(findings, url, user_id=None):
     score = calculate_risk(findings)
     label = get_risk_label(score)
     
@@ -524,23 +643,23 @@ def generate_ultra_report(findings, url):
     high = [f for f in findings if f.get("severity") == "HIGH"]
     
     report = f"📊 **تقرير أمني احترافي متقدم جداً**\n"
-    report += f"🔗 {url[:80]}...\n"
+    report += f"🔗 {url[:85]}...\n"
     report += f"📅 {datetime.now().strftime('%Y-%m-%d %H:%M')}\n"
     report += f"📈 **درجة الخطر:** {score}/100 → {label}\n"
     report += f"🔴 {len(critical)} حرجة | 🟠 {len(high)} عالية\n\n"
     
-    for f in sorted(findings, key=lambda x: {"CRITICAL": 3, "HIGH": 2, "MEDIUM": 1}.get(x.get("severity"), 0), reverse=True)[:18]:
+    for f in sorted(findings, key=lambda x: {"CRITICAL": 3, "HIGH": 2, "MEDIUM": 1}.get(x.get("severity"), 0), reverse=True)[:20]:
         report += f"{f['check']} **{f['name']}** ({f.get('id', '')})\n"
         report += f"   ⚠️ {f['impact']}\n"
         report += f"   💥 {f['if_not_fixed']}\n\n"
     
-    if len(findings) > 18:
-        report += f"... و {len(findings)-18} ثغرة أخرى\n\n"
+    if len(findings) > 20:
+        report += f"... و {len(findings)-20} ثغرة أخرى\n\n"
     
     report += "✅ أرسل رقم الثغرة (مثل TG001) لدليل الإصلاح الكامل."
     return report
 
-# ====================== BOT ======================
+# ====================== BOT COMMANDS ======================
 
 @bot.message_handler(commands=['start'])
 def start(message):
@@ -548,27 +667,57 @@ def start(message):
         "🔥 **بوت فحص الثغرات المتقدم جداً (النسخة النهائية)**\n\n"
         "أرسل رابط Mini App أو initData\n\n"
         "سأقوم بفحص عميق جداً:\n"
-        "• JS + API Endpoints + Secrets\n"
-        "• Sensitive Files (.env, package.json)\n"
-        "• GraphQL + WebSocket + Upload\n"
-        "• 30+ ثغرة حقيقية\n\n"
-        "الأوامر: /vulnerabilities /help")
+        "• JS + API + Secrets + Sensitive Files\n"
+        "• GraphQL + WebSocket + JWT\n"
+        "• 35+ ثغرة حقيقية\n\n"
+        "الأوامر: /vulnerabilities /help /stats /history")
 
 @bot.message_handler(commands=['help'])
 def help_cmd(message):
-    bot.reply_to(message, "أرسل رابط أو initData. ثم أرسل رقم الثغرة لدليل الإصلاح.")
+    bot.reply_to(message, 
+        "📖 **دليل الاستخدام:**\n\n"
+        "• أرسل رابط أو initData للفحص\n"
+        "• أرسل رقم الثغرة لدليل الإصلاح\n"
+        "• /stats - إحصائياتك\n"
+        "• /history - آخر الفحوصات\n"
+        "• /vulnerabilities - كل الثغرات")
 
 @bot.message_handler(commands=['vulnerabilities'])
 def vulns_cmd(message):
-    text = "📋 **كل الثغرات المدعومة (30+ ثغرة):**\n\n"
+    text = "📋 **كل الثغرات المدعومة (35+ ثغرة):**\n\n"
     for vid, v in VULNS.items():
         text += f"`{vid}` → {v['name']}\n"
     bot.reply_to(message, text, parse_mode="Markdown")
 
+@bot.message_handler(commands=['stats'])
+def stats_cmd(message):
+    uid = message.from_user.id
+    stats = user_stats[uid]
+    text = f"📊 **إحصائياتك:**\n\n"
+    text += f"• إجمالي الفحوصات: {stats['scans']}\n"
+    text += f"• ثغرات حرجة: {stats['critical']}\n"
+    text += f"• ثغرات عالية: {stats['high']}\n"
+    bot.reply_to(message, text)
+
+@bot.message_handler(commands=['history'])
+def history_cmd(message):
+    uid = message.from_user.id
+    history = scan_history[uid]
+    if not history:
+        bot.reply_to(message, "لا يوجد سجل فحوصات بعد.")
+        return
+    
+    text = "📜 **آخر 5 فحوصات:**\n\n"
+    for i, item in enumerate(history[-5:], 1):
+        text += f"{i}. {item['url'][:40]}... ({item['score']}/100)\n"
+    bot.reply_to(message, text)
+
 @bot.message_handler(func=lambda m: True)
 def analyze(message):
     text = message.text.strip()
+    uid = message.from_user.id
     
+    # Vulnerability lookup
     if text.upper() in VULNS:
         bot.reply_to(message, get_fix_guide(text.upper()), parse_mode="Markdown")
         return
@@ -577,13 +726,26 @@ def analyze(message):
         bot.reply_to(message, "أرسل رابط Mini App أو initData")
         return
     
-    bot.reply_to(message, "🔍 جاري الفحص العميق جداً... (قد يستغرق 30 ثانية)")
+    bot.reply_to(message, "🔍 جاري الفحص العميق جداً... (قد يستغرق 35 ثانية)")
     
-    findings = deep_ultra_scan(text)
-    report = generate_ultra_report(findings, text)
+    findings = deep_ultra_scan(text, user_id=uid)
+    report = generate_ultra_report(findings, text, uid)
+    
+    # Save to history
+    score = calculate_risk(findings)
+    scan_history[uid].append({
+        "url": text[:60],
+        "score": score,
+        "time": datetime.now().strftime("%H:%M"),
+        "critical": len([f for f in findings if f.get("severity") == "CRITICAL"])
+    })
+    
+    # Keep only last 10
+    if len(scan_history[uid]) > 10:
+        scan_history[uid] = scan_history[uid][-10:]
     
     bot.reply_to(message, report, parse_mode="Markdown")
 
 if __name__ == "__main__":
-    print("🚀 ULTRA ADVANCED Mini App Security Scanner - FINAL POWERFUL VERSION")
+    print("🚀 ULTRA ADVANCED Mini App Security Scanner - FINAL ULTIMATE VERSION")
     bot.infinity_polling()
