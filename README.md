@@ -1,132 +1,65 @@
-# 🔥 Telegram Mini App Security Scanner Bot
+# Telegram Mini App Security Scanner (`tma-security-scanner`)
 
-**أقوى بوت فحص ثغرات لـ Telegram Mini Apps**
+An automated Application Security (**AppSec**) auditing bot in **Python** built specifically to inspect **Telegram Mini Apps (WebApps)** and `initData` payloads across **36+ vulnerability checks**, generating `0–100` severity scores and actionable code-level remediation guides.
 
-بوت متكامل يقوم بفحص عميق جداً لمواقع Mini Apps ويكتشف **30+ ثغرة** حقيقية بطريقة ذكية.
-
-## ✨ المميزات
-
-- **فحص عميق جداً** (JS + API Endpoints + Secrets + Sensitive Files)
-- **30+ ثغرة** مدعومة (Telegram + Business Logic + Web Security)
-- **درجة خطر دقيقة** (0-100)
-- **دليل إصلاح كامل** + كود جاهز لكل ثغرة
-- **متغيرات سهلة جداً** (يمكن استخراجها من iPhone)
-- **يدعم Railway** بشكل كامل
-
-## 🚀 التشغيل السريع على Railway
-
-1. أنشئ مشروع جديد على Railway
-2. أضف المتغيرات التالية:
-   ```
-   TELEGRAM_BOT_TOKEN=your_bot_token_here
-   SCAN_TIMEOUT=28
-   USER_AGENT=Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15
-   DEEP_MODE=true
-   ```
-3. ارفع الكود
-4. البوت جاهز!
-
-## 📋 الأوامر
-
-| الأمر                | الوصف                              |
-|---------------------|------------------------------------|
-| `/start`            | بدء البوت                          |
-| `/help`             | المساعدة                           |
-| `/vulnerabilities`  | عرض كل الثغرات المدعومة            |
-| أرسل رابط            | فحص شامل للرابط                    |
-| أرسل initData       | فحص initData                       |
-| أرسل رقم الثغرة     | الحصول على دليل الإصلاح            |
-
-## 🔧 المتغيرات (سهلة الاستخراج من iPhone)
-
-| المتغير              | مطلوب     | القيمة الافتراضية                  | الوصف                     |
-|----------------------|-----------|------------------------------------|---------------------------|
-| `TELEGRAM_BOT_TOKEN` | نعم       | -                                  | توكن البوت               |
-| `SCAN_TIMEOUT`       | لا        | `28`                               | مهلة الفحص (ثواني)        |
-| `USER_AGENT`         | لا        | iPhone User Agent                  | User Agent للفحص         |
-| `DEEP_MODE`          | لا        | `true`                             | تفعيل الفحص العميق       |
-
-## 🛡️ الثغرات المدعومة (30+)
-
-### Telegram Specific (10)
-- TG001: عدم التحقق من توقيع initData
-- TG002: هجمات الإعادة (Replay)
-- TG003: تزوير تأكيد الدفع (Stars)
-- TG004: Webhook بدون secret_token
-- TG005: توقيع initData ضعيف
-- TG006: عدم التحقق من callback الدفع
-- TG007: معلومات المستخدم مكشوفة
-- TG008: عدم التحقق من start_param
-- TG009: استخدام unsafe Telegram WebApp
-- TG010: عدم التحقق من user_id في initData
-
-### Business Logic (8)
-- BL001: IDOR
-- BL002: Race Condition
-- BL003: Client-Driven Logic
-- BL004: استغلال الإحالات
-- BL005: عدم وجود Rate Limiting
-- BL006: عدم التحقق من startapp param
-- BL007: عدم وجود Input Validation
-- BL008: عدم وجود Transaction Locking
-
-### Web Security (20+)
-- WS001: حقن SQL/NoSQL
-- WS002: تسريب المفاتيح
-- WS003: XSS
-- WS004: SSRF
-- WS005: CORS غير آمن
-- WS006: Security Headers ناقصة
-- WS007: Open Redirect
-- WS008: API Endpoints مكشوفة
-- WS009: Debug Mode مفعل
-- WS010: نماذج إدخال غير محمية
-- WS011: عدم وجود CSP Meta Tag
-- WS012: مسارات إدارية مكشوفة
-- WS013: بيانات حساسة في HTML
-- WS014: عدم وجود CSRF Protection
-- WS015: عدم وجود Content-Type Validation
-- WS016: استخدام دوال JS خطرة
-- WS017: تسريب أخطاء قاعدة البيانات
-- WS018: إعدادات Cookies غير آمنة
-- WS019: عدم وجود HSTS
-- WS020: عدم وجود Referrer-Policy
-- WS021: تسريب package.json / config
-- WS022: تسريب .env
-- WS023: GraphQL Endpoint مكشوف
-- WS024: WebSocket Endpoint مكشوف
-- WS025: File Upload غير محمي
-- WS026: Leaderboard API مكشوف
-
-## 📊 مثال على التقرير
-
-```
-📊 تقرير أمني احترافي متقدم جداً
-🔗 https://example.com/miniapp
-📅 2026-08-03 21:45
-📈 درجة الخطر: 87/100 → 🔴 خطر حرج
-🔴 8 حرجة | 🟠 12 عالية
-
-❌ عدم التحقق من توقيع initData (TG001)
-   ⚠️ تزوير هوية أي مستخدم
-   💥 يمكن إنشاء initData مزيف وسرقة الأرصدة
-
-...
-```
-
-## 🛠️ كيفية إضافة ثغرة جديدة
-
-1. أضف الثغرة في قاموس `VULNS`
-2. أضف منطق الكشف في `deep_ultra_scan()`
-3. أعد تشغيل البوت
-
-## 📝 ملاحظات
-
-- البوت يعمل بشكل ممتاز على **Railway**
-- يدعم iPhone بشكل كامل
-- يمكن استخدامه كـ Webhook أو Polling
-- جاهز للإنتاج
+> **Documentation:** English (below) · [الدليل الكامل بالعربية (Arabic Docs)](docs/README_AR.md)
 
 ---
 
-**تم تطوير هذا البوت ليكون الأقوى في فحص ثغرات Telegram Mini Apps**
+## Overview & Capabilities
+
+Telegram Mini Apps frequently expose subtle attack surfaces where standard web scanners miss Telegram-specific trust boundaries (such as unverified `WebApp.initData` signatures, replayable auth payloads, forged Telegram Stars payment callbacks, or client-trusted `start_param` values).
+
+`tma-security-scanner` performs static and dynamic HTTP/JS bundle inspection directly from a target URL or raw `initData` string:
+
+- **36+ Targeted Security Rules across 3 Domains:**
+  - **Telegram WebApp Trust Boundary (`TG001–TG010`):** Missing or weak HMAC-SHA256 `initData` verification, missing `auth_date` replay windows, unverified Telegram Stars payment callbacks, webhook `secret_token` omissions, unsafe client `user_id` / `start_param` trust, and exposed PII.
+  - **Business Logic & State Integrity (`BL001–BL008`):** Insecure Direct Object References (IDOR), balance/reward race conditions, client-driven reward calculation, referral abuse vectors, missing rate limiting, and unlocked concurrent transactions.
+  - **Web, Bundle & API Surface (`WS001–WS026`):** Leaked secrets/API keys in client JavaScript bundles, exposed `.env` / `package.json` / admin / GraphQL / WebSocket endpoints, permissive CORS, missing CSP/HSTS/Referrer-Policy headers, SSRF/XSS/injection sinks, and verbose DB error leaks.
+- **Quantitative Risk Scoring (`0–100`):** Aggregates findings by severity tier (Critical / High / Medium / Low) into a concise executive risk report.
+- **Built-in Remediation Playbooks:** Querying any rule ID (e.g., `TG001`, `BL002`, `WS002`) returns concrete server-side fix patterns and reference validation snippets.
+
+---
+
+## Audit Rule Matrix
+
+| Category | Rule IDs | Representative Checks |
+| :--- | :---: | :--- |
+| **Telegram WebApp Security** | `TG001` – `TG010` | `initData` HMAC signature check, `auth_date` replay protection, Stars payment callback verification, webhook `secret_token` |
+| **Business Logic & Abuse** | `BL001` – `BL008` | IDOR, reward/withdrawal race conditions, client-authoritative game/shop state, missing rate limits & transaction locks |
+| **Web & API Hardening** | `WS001` – `WS026` | JS bundle secret scanning, exposed `.env`/GraphQL/admin routes, CORS misconfigurations, CSP/HSTS headers, XSS/SQLi/NoSQLi indicators |
+
+---
+
+## Quick Start
+
+```bash
+git clone https://github.com/ilyesguers/tma-security-scanner.git
+cd tma-security-scanner
+
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+export TELEGRAM_BOT_TOKEN="your_bot_token"
+python bot.py
+```
+
+### Configuration Variables
+
+| Variable | Required | Default | Description |
+| :--- | :---: | :---: | :--- |
+| `TELEGRAM_BOT_TOKEN` | Yes | — | Telegram Bot token from `@BotFather` |
+| `SCAN_TIMEOUT` | No | `28` | Per-target HTTP & JS bundle inspection timeout (seconds) |
+| `DEEP_MODE` | No | `true` | Enables deep JavaScript endpoint & secret extraction |
+| `USER_AGENT` | No | Mobile WebView UA | HTTP `User-Agent` header sent during Mini App probing |
+
+### Interactive Commands
+
+- `/start` / `/help` — Launch scanner overview and usage guide
+- `/vulnerabilities` — List all supported `TG*`, `BL*`, and `WS*` rule definitions
+- **Send a Mini App HTTPS URL** — Execute a full multi-layer security scan and receive a `0–100` risk report
+- **Send a raw `initData` query string** — Audit signature parameters, timestamp freshness, and replay exposure
+- **Send a Rule ID (e.g. `TG001`)** — Retrieve the vulnerability explanation and server-side remediation snippet
+
+> **Responsible Use:** Only scan Mini Apps and endpoints that you own or have explicit authorization to test.
